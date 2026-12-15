@@ -12,12 +12,37 @@ function json(response, status, body) {
 async function handleTriage(request, response) {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
-  const { text } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const result = JSON.parse(await classify(text));
-  return json(response, 200, { status: "ready", ...result });
+  let text;
+  try {
+    text = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.text;
+  } catch {
+    return json(response, 400, { status: "invalid_input" });
+  }
+  if (typeof text !== "string" || !text.trim()) {
+    return json(response, 400, { status: "invalid_input" });
+  }
+
+  const result = await triage(text.trim());
+  return json(response, 200, result);
 }
 
-createServer(async (request, response) => {
+const topics = new Set(["delivery", "pricing", "other"]);
+const manual = { status: "manual_review", topic: null, draft: null };
+
+async function triage(text) {
+  try {
+    const raw = await classify(text, { signal: AbortSignal.timeout(300) });
+    const { topic, draft } = JSON.parse(raw);
+    if (!topics.has(topic) || typeof draft !== "string" || !draft.trim()) {
+      return manual;
+    }
+    return { status: "ready", topic, draft: draft.trim() };
+  } catch {
+    return manual;
+  }
+}
+
+export const server = createServer(async (request, response) => {
   if (request.method === "GET" && request.url === "/") {
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     response.end(html);
